@@ -1,0 +1,720 @@
+-- BIG Admin Panel v8.4 - More detailed skeleton ESP + Keybind changer on Settings page
+-- FIXED: Noclip now toggles correctly (no stuck/permanent state)
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+-- Fly variables
+local flying = false
+local flySpeed = 50
+local minSpeed, maxSpeed = 16, 200
+local bodyVel, bodyGyro
+local keys = {W=false, A=false, S=false, D=false, Space=false, LeftShift=false}
+
+-- Speed hack variables
+local speedHackEnabled = false
+local customWalkSpeed = 32
+local defaultWalkSpeed = 16
+local minWalkSpeed, maxWalkSpeed = 16, 100
+
+-- Noclip variables
+local noclipEnabled = false
+local noclipConnection
+
+-- ESP variables
+local espEnabled = false
+local espSettings = {
+    Boxes = true,
+    Tracers = true,
+    Skeletons = true,
+    Info = true
+}
+local espObjects = {}
+local espUpdateConn
+
+-- GUI toggle keybind (default: Insert)
+local guiToggleKey = Enum.KeyCode.Insert
+local guiVisible = true
+
+-- Dragging variables
+local draggingFrame = false
+local draggingFlySlider = false
+local draggingWalkSlider = false
+local dragStart, startPos
+
+-- GUI Setup
+local sg = Instance.new("ScreenGui")
+sg.Name = "AdminPanelV8"
+sg.ResetOnSpawn = false
+sg.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local main = Instance.new("Frame")
+main.Size = UDim2.new(0, 520, 0, 460)
+main.Position = UDim2.new(0.5, -260, 0.2, 0)
+main.BackgroundColor3 = Color3.fromRGB(25, 25, 32)
+main.BorderSizePixel = 0
+main.Visible = guiVisible
+main.Parent = sg
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1,0,0,48)
+title.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+title.Text = "PLAYER CONTROL"
+title.TextColor3 = Color3.fromRGB(210, 210, 255)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 26
+title.Active = true
+title.Parent = main
+
+-- Sidebar
+local sidebar = Instance.new("Frame")
+sidebar.Size = UDim2.new(0,140,1,-48)
+sidebar.Position = UDim2.new(0,0,0,48)
+sidebar.BackgroundColor3 = Color3.fromRGB(32,32,42)
+sidebar.BorderSizePixel = 0
+sidebar.Parent = main
+
+local pages = {"Player", "ESP", "Settings"}
+local contentFrames = {}
+
+for i, name in ipairs(pages) do
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1,-10,0,45)
+    btn.Position = UDim2.new(0,5,0,10+(i-1)*55)
+    btn.BackgroundColor3 = (name == "Player") and Color3.fromRGB(60,100,220) or Color3.fromRGB(45,45,55)
+    btn.Text = name
+    btn.TextColor3 = Color3.fromRGB(220,220,240)
+    btn.Font = Enum.Font.GothamSemibold
+    btn.TextSize = 18
+    btn.Parent = sidebar
+
+    local content = Instance.new("Frame")
+    content.Size = UDim2.new(1,-150,1,-60)
+    content.Position = UDim2.new(0,145,0,55)
+    content.BackgroundTransparency = 1
+    content.Visible = (name == "Player")
+    content.Name = name.."Content"
+    content.Parent = main
+
+    contentFrames[name] = content
+
+    btn.MouseButton1Click:Connect(function()
+        title.Text = name:upper() .. " CONTROL"
+        for _, b in sidebar:GetChildren() do
+            if b:IsA("TextButton") then
+                b.BackgroundColor3 = (b.Text == name) and Color3.fromRGB(60,100,220) or Color3.fromRGB(45,45,55)
+            end
+        end
+        for _, c in contentFrames do c.Visible = false end
+        content.Visible = true
+    end)
+end
+
+local function corner(obj, r) local c=Instance.new("UICorner",obj) c.CornerRadius=UDim.new(0,r or 8) end
+corner(main,14)
+corner(title,14)
+
+-- PLAYER PAGE ────────────────────────────────────────────────
+local playerContent = contentFrames.Player
+
+local flyToggle = Instance.new("TextButton")
+flyToggle.Size = UDim2.new(0,140,0,38)
+flyToggle.Position = UDim2.new(0.5,-70,0.05,0)
+flyToggle.BackgroundColor3 = Color3.fromRGB(65,65,75)
+flyToggle.Text = "FLY OFF"
+flyToggle.TextColor3 = Color3.fromRGB(210,210,210)
+flyToggle.Font = Enum.Font.GothamSemibold
+flyToggle.TextSize = 16
+flyToggle.Parent = playerContent
+corner(flyToggle,8)
+
+local flySpeedLabel = Instance.new("TextLabel")
+flySpeedLabel.Size = UDim2.new(0,120,0,24)
+flySpeedLabel.Position = UDim2.new(0.5,-140,0.18,0)
+flySpeedLabel.BackgroundTransparency = 1
+flySpeedLabel.Text = "Fly Speed: 50"
+flySpeedLabel.TextColor3 = Color3.fromRGB(190,190,210)
+flySpeedLabel.Font = Enum.Font.Gotham
+flySpeedLabel.TextSize = 15
+flySpeedLabel.Parent = playerContent
+
+local flySliderBg = Instance.new("Frame")
+flySliderBg.Size = UDim2.new(0,220,0,20)
+flySliderBg.Position = UDim2.new(0.5,-110,0.24,0)
+flySliderBg.BackgroundColor3 = Color3.fromRGB(50,50,60)
+flySliderBg.BorderSizePixel = 0
+flySliderBg.Parent = playerContent
+corner(flySliderBg,10)
+
+local flySliderKnob = Instance.new("Frame")
+flySliderKnob.Size = UDim2.new(0,24,1,0)
+flySliderKnob.Position = UDim2.new(0.25,-12,0,0)
+flySliderKnob.BackgroundColor3 = Color3.fromRGB(100,150,255)
+flySliderKnob.BorderSizePixel = 0
+flySliderKnob.Parent = flySliderBg
+corner(flySliderKnob,10)
+
+local speedHackToggle = Instance.new("TextButton")
+speedHackToggle.Size = UDim2.new(0,160,0,42)
+speedHackToggle.Position = UDim2.new(0.5,-80,0.38,0)
+speedHackToggle.BackgroundColor3 = Color3.fromRGB(65,65,75)
+speedHackToggle.Text = "SPEED OFF"
+speedHackToggle.TextColor3 = Color3.fromRGB(210,210,210)
+speedHackToggle.Font = Enum.Font.GothamSemibold
+speedHackToggle.TextSize = 17
+speedHackToggle.Parent = playerContent
+corner(speedHackToggle,10)
+
+local walkSpeedLabel = Instance.new("TextLabel")
+walkSpeedLabel.Size = UDim2.new(0,140,0,24)
+walkSpeedLabel.Position = UDim2.new(0.5,-160,0.52,0)
+walkSpeedLabel.BackgroundTransparency = 1
+walkSpeedLabel.Text = "Walk Speed: 32"
+walkSpeedLabel.TextColor3 = Color3.fromRGB(190,190,210)
+walkSpeedLabel.Font = Enum.Font.Gotham
+walkSpeedLabel.TextSize = 15
+walkSpeedLabel.Parent = playerContent
+
+local walkSliderBg = Instance.new("Frame")
+walkSliderBg.Size = UDim2.new(0,240,0,22)
+walkSliderBg.Position = UDim2.new(0.5,-120,0.58,0)
+walkSliderBg.BackgroundColor3 = Color3.fromRGB(50,50,60)
+walkSliderBg.BorderSizePixel = 0
+walkSliderBg.Parent = playerContent
+corner(walkSliderBg,10)
+
+local walkSliderKnob = Instance.new("Frame")
+walkSliderKnob.Size = UDim2.new(0,26,1,0)
+walkSliderKnob.Position = UDim2.new(0.16,-13,0,0)
+walkSliderKnob.BackgroundColor3 = Color3.fromRGB(255,140,60)
+walkSliderKnob.BorderSizePixel = 0
+walkSliderKnob.Parent = walkSliderBg
+corner(walkSliderKnob,10)
+
+local noclipToggle = Instance.new("TextButton")
+noclipToggle.Size = UDim2.new(0,160,0,42)
+noclipToggle.Position = UDim2.new(0.5,-80,0.68,0)
+noclipToggle.BackgroundColor3 = Color3.fromRGB(65,65,75)
+noclipToggle.Text = "NOCLIP OFF"
+noclipToggle.TextColor3 = Color3.fromRGB(210,210,210)
+noclipToggle.Font = Enum.Font.GothamSemibold
+noclipToggle.TextSize = 17
+noclipToggle.Parent = playerContent
+corner(noclipToggle,10)
+
+local function updateFlySlider()
+    local frac = (flySpeed - minSpeed) / (maxSpeed - minSpeed)
+    flySliderKnob.Position = UDim2.new(math.clamp(frac,0,1), -12, 0, 0)
+    flySpeedLabel.Text = "Fly Speed: " .. flySpeed
+end
+updateFlySlider()
+
+local function updateWalkSlider()
+    local frac = (customWalkSpeed - minWalkSpeed) / (maxWalkSpeed - minWalkSpeed)
+    walkSliderKnob.Position = UDim2.new(math.clamp(frac,0,1), -13, 0, 0)
+    walkSpeedLabel.Text = "Walk Speed: " .. customWalkSpeed
+end
+updateWalkSlider()
+
+local function applyWalkSpeed()
+    if not LocalPlayer.Character then return end
+    local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+    if hum then
+        hum.WalkSpeed = speedHackEnabled and customWalkSpeed or defaultWalkSpeed
+    end
+end
+
+speedHackToggle.MouseButton1Click:Connect(function()
+    speedHackEnabled = not speedHackEnabled
+    speedHackToggle.Text = speedHackEnabled and "SPEED ON" or "SPEED OFF"
+    speedHackToggle.BackgroundColor3 = speedHackEnabled and Color3.fromRGB(255,120,80) or Color3.fromRGB(65,65,75)
+    applyWalkSpeed()
+end)
+
+-- FIXED Noclip toggle logic
+local function updateNoclip()
+    if not LocalPlayer.Character then return end
+    
+    for _, part in ipairs(LocalPlayer.Character:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.CanCollide = not noclipEnabled
+        end
+    end
+end
+
+local function toggleNoclip()
+    noclipEnabled = not noclipEnabled
+    noclipToggle.Text = noclipEnabled and "NOCLIP ON" or "NOCLIP OFF"
+    noclipToggle.BackgroundColor3 = noclipEnabled and Color3.fromRGB(120,80,255) or Color3.fromRGB(65,65,75)
+    
+    -- Immediately apply current state
+    updateNoclip()
+    
+    -- If turning ON, start continuous update (in case character spawns new parts)
+    if noclipEnabled then
+        if not noclipConnection then
+            noclipConnection = RunService.Stepped:Connect(updateNoclip)
+        end
+    else
+        -- Turn OFF: stop loop + restore collisions
+        if noclipConnection then
+            noclipConnection:Disconnect()
+            noclipConnection = nil
+        end
+        updateNoclip() -- one final restore
+    end
+end
+
+noclipToggle.MouseButton1Click:Connect(toggleNoclip)
+
+-- Also re-apply noclip state on respawn
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(0.3)
+    applyWalkSpeed()
+    if noclipEnabled then
+        updateNoclip() -- re-apply noclip if it was on
+    end
+end)
+
+-- SETTINGS PAGE ────────────────────────────────────────────────
+local settingsContent = contentFrames.Settings
+
+local keybindLabel = Instance.new("TextLabel")
+keybindLabel.Size = UDim2.new(0,300,0,40)
+keybindLabel.Position = UDim2.new(0.5,-150,0.3,0)
+keybindLabel.BackgroundTransparency = 1
+keybindLabel.Text = "GUI Toggle Key:  [Insert]"
+keybindLabel.TextColor3 = Color3.fromRGB(220,220,220)
+keybindLabel.Font = Enum.Font.GothamSemibold
+keybindLabel.TextSize = 18
+keybindLabel.Parent = settingsContent
+
+local keybindButton = Instance.new("TextButton")
+keybindButton.Size = UDim2.new(0,180,0,50)
+keybindButton.Position = UDim2.new(0.5,-90,0.45,0)
+keybindButton.BackgroundColor3 = Color3.fromRGB(70,70,90)
+keybindButton.Text = "Change Keybind"
+keybindButton.TextColor3 = Color3.new(1,1,1)
+keybindButton.Font = Enum.Font.Gotham
+keybindButton.TextSize = 17
+keybindButton.Parent = settingsContent
+corner(keybindButton, 8)
+
+local waitingForKey = false
+
+keybindButton.MouseButton1Click:Connect(function()
+    waitingForKey = true
+    keybindButton.Text = "Press any key..."
+    keybindButton.BackgroundColor3 = Color3.fromRGB(100,100,140)
+end)
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+
+    if waitingForKey then
+        if input.KeyCode ~= Enum.KeyCode.Unknown then
+            guiToggleKey = input.KeyCode
+            keybindLabel.Text = "GUI Toggle Key:  [" .. input.KeyCode.Name .. "]"
+            keybindButton.Text = "Change Keybind"
+            keybindButton.BackgroundColor3 = Color3.fromRGB(70,70,90)
+            waitingForKey = false
+        end
+    elseif input.KeyCode == guiToggleKey then
+        guiVisible = not guiVisible
+        main.Visible = guiVisible
+    end
+end)
+
+-- ESP PAGE (unchanged) ────────────────────────────────────────────────
+local espContent = contentFrames.ESP
+
+local globalEspToggle = Instance.new("TextButton")
+globalEspToggle.Size = UDim2.new(0,140,0,36)
+globalEspToggle.Position = UDim2.new(0,15,0,15)
+globalEspToggle.BackgroundColor3 = Color3.fromRGB(65,65,75)
+globalEspToggle.Text = "ESP OFF"
+globalEspToggle.TextColor3 = Color3.fromRGB(210,210,210)
+globalEspToggle.Font = Enum.Font.GothamSemibold
+globalEspToggle.TextSize = 16
+globalEspToggle.Parent = espContent
+corner(globalEspToggle,8)
+
+local toggles = {
+    {name = "Boxes", y = 70},
+    {name = "Tracers", y = 110},
+    {name = "Skeletons", y = 150},
+    {name = "Info", y = 190}
+}
+
+for _, t in ipairs(toggles) do
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0,160,0,32)
+    btn.Position = UDim2.new(0,15,0,t.y)
+    btn.BackgroundColor3 = Color3.fromRGB(55,55,65)
+    btn.Text = t.name .. ": ON"
+    btn.TextColor3 = Color3.fromRGB(180,255,180)
+    btn.Font = Enum.Font.Gotham
+    btn.TextSize = 15
+    btn.Parent = espContent
+    corner(btn,6)
+
+    btn.MouseButton1Click:Connect(function()
+        espSettings[t.name] = not espSettings[t.name]
+        btn.Text = t.name .. ": " .. (espSettings[t.name] and "ON" or "OFF")
+        btn.TextColor3 = espSettings[t.name] and Color3.fromRGB(180,255,180) or Color3.fromRGB(255,180,180)
+    end)
+end
+
+-- ESP creation
+local function createESP(plr)
+    if plr == LocalPlayer or espObjects[plr] then return end
+
+    local data = {}
+
+    data.box = Drawing.new("Square")
+    data.box.Thickness = 2
+    data.box.Filled = false
+    data.box.Transparency = 1
+
+    data.tracer = Drawing.new("Line")
+    data.tracer.Thickness = 1.5
+    data.tracer.Transparency = 0.7
+
+    data.skeleton = {}
+    for _ = 1, 12 do
+        local line = Drawing.new("Line")
+        line.Thickness = 1.5
+        line.Transparency = 0.9
+        data.skeleton[#data.skeleton+1] = line
+    end
+
+    data.name = Drawing.new("Text")
+    data.name.Size = 16
+    data.name.Center = true
+    data.name.Outline = true
+    data.name.Color = Color3.new(1,1,1)
+
+    data.info = Drawing.new("Text")
+    data.info.Size = 14
+    data.info.Center = true
+    data.info.Outline = true
+    data.info.Color = Color3.fromRGB(0, 255, 100) -- green
+
+    espObjects[plr] = data
+end
+
+local function removeESP(plr)
+    local data = espObjects[plr]
+    if data then
+        data.box:Remove()
+        data.tracer:Remove()
+        for _, l in pairs(data.skeleton) do l:Remove() end
+        data.name:Remove()
+        data.info:Remove()
+        espObjects[plr] = nil
+    end
+end
+
+local function updateESP()
+    if not espEnabled then return end
+
+    local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not myRoot then return end
+
+    for plr, data in pairs(espObjects) do
+        local char = plr.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChild("Humanoid")
+        local headPart = char and char:FindFirstChild("Head")
+
+        if root and hum and hum.Health > 0 and headPart then
+            local rootPos, onScreen = Camera:WorldToViewportPoint(root.Position)
+
+            if onScreen then
+                local headPos = Camera:WorldToViewportPoint(headPart.Position)
+                local torsoPos = Camera:WorldToViewportPoint(root.Position)
+                local leftShoulder = Camera:WorldToViewportPoint(root.Position + Vector3.new(-0.8,1.2,0))
+                local rightShoulder = Camera:WorldToViewportPoint(root.Position + Vector3.new(0.8,1.2,0))
+                local leftElbow = Camera:WorldToViewportPoint(root.Position + Vector3.new(-1.2,0.3,0))
+                local rightElbow = Camera:WorldToViewportPoint(root.Position + Vector3.new(1.2,0.3,0))
+                local leftHip = Camera:WorldToViewportPoint(root.Position + Vector3.new(-0.5,-0.5,0))
+                local rightHip = Camera:WorldToViewportPoint(root.Position + Vector3.new(0.5,-0.5,0))
+                local leftKnee = Camera:WorldToViewportPoint(root.Position + Vector3.new(-0.6,-2.5,0))
+                local rightKnee = Camera:WorldToViewportPoint(root.Position + Vector3.new(0.6,-2.5,0))
+                local leftFoot = Camera:WorldToViewportPoint(root.Position + Vector3.new(-0.6,-3.8,0))
+                local rightFoot = Camera:WorldToViewportPoint(root.Position + Vector3.new(0.6,-3.8,0))
+
+                local height = math.abs(headPos.Y - rootPos.Y) * 2.2
+                local width = height * 0.5
+
+                local color = plr.Team == LocalPlayer.Team and Color3.new(0,1,0) or Color3.new(1,0.3,0.3)
+
+                if espSettings.Boxes then
+                    data.box.Size = Vector2.new(width, height)
+                    data.box.Position = Vector2.new(rootPos.X - width/2, rootPos.Y - height/2)
+                    data.box.Color = color
+                    data.box.Visible = true
+                else
+                    data.box.Visible = false
+                end
+
+                if espSettings.Tracers then
+                    data.tracer.From = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y)
+                    data.tracer.To = Vector2.new(rootPos.X, rootPos.Y)
+                    data.tracer.Color = color
+                    data.tracer.Visible = true
+                else
+                    data.tracer.Visible = false
+                end
+
+                if espSettings.Skeletons then
+                    local sk = data.skeleton
+
+                    sk[1].From = Vector2.new(headPos.X, headPos.Y)
+                    sk[1].To = Vector2.new(torsoPos.X, torsoPos.Y - 0.5)
+                    sk[1].Color = color
+                    sk[1].Visible = true
+
+                    sk[2].From = Vector2.new(torsoPos.X, torsoPos.Y - 0.5)
+                    sk[2].To = Vector2.new(torsoPos.X, torsoPos.Y)
+                    sk[2].Color = color
+                    sk[2].Visible = true
+
+                    sk[3].From = Vector2.new(torsoPos.X, torsoPos.Y - 0.5)
+                    sk[3].To = Vector2.new(leftShoulder.X, leftShoulder.Y)
+                    sk[3].Color = color
+                    sk[3].Visible = true
+
+                    sk[4].From = Vector2.new(leftShoulder.X, leftShoulder.Y)
+                    sk[4].To = Vector2.new(leftElbow.X, leftElbow.Y)
+                    sk[4].Color = color
+                    sk[4].Visible = true
+
+                    sk[5].From = Vector2.new(rightShoulder.X, rightShoulder.Y)
+                    sk[5].To = Vector2.new(rightElbow.X, rightElbow.Y)
+                    sk[5].Color = color
+                    sk[5].Visible = true
+
+                    sk[6].From = Vector2.new(torsoPos.X, torsoPos.Y - 0.5)
+                    sk[6].To = Vector2.new(rightShoulder.X, rightShoulder.Y)
+                    sk[6].Color = color
+                    sk[6].Visible = true
+
+                    sk[7].From = Vector2.new(torsoPos.X, torsoPos.Y)
+                    sk[7].To = Vector2.new(leftHip.X, leftHip.Y)
+                    sk[7].Color = color
+                    sk[7].Visible = true
+
+                    sk[8].From = Vector2.new(leftHip.X, leftHip.Y)
+                    sk[8].To = Vector2.new(leftKnee.X, leftKnee.Y)
+                    sk[8].Color = color
+                    sk[8].Visible = true
+
+                    sk[9].From = Vector2.new(leftKnee.X, leftKnee.Y)
+                    sk[9].To = Vector2.new(leftFoot.X, leftFoot.Y)
+                    sk[9].Color = color
+                    sk[9].Visible = true
+
+                    sk[10].From = Vector2.new(torsoPos.X, torsoPos.Y)
+                    sk[10].To = Vector2.new(rightHip.X, rightHip.Y)
+                    sk[10].Color = color
+                    sk[10].Visible = true
+
+                    sk[11].From = Vector2.new(rightHip.X, rightHip.Y)
+                    sk[11].To = Vector2.new(rightKnee.X, rightKnee.Y)
+                    sk[11].Color = color
+                    sk[11].Visible = true
+
+                    sk[12].From = Vector2.new(rightKnee.X, rightKnee.Y)
+                    sk[12].To = Vector2.new(rightFoot.X, rightFoot.Y)
+                    sk[12].Color = color
+                    sk[12].Visible = true
+                else
+                    for _, line in ipairs(data.skeleton) do
+                        line.Visible = false
+                    end
+                end
+
+                if espSettings.Info then
+                    local dist = math.floor((root.Position - myRoot.Position).Magnitude)
+                    local hp = math.floor(hum.Health)
+
+                    data.name.Text = plr.Name
+                    data.name.Position = Vector2.new(rootPos.X, headPos.Y - 25)
+                    data.name.Visible = true
+
+                    data.info.Text = "HP: "..hp.."  |  "..dist.." studs"
+                    data.info.Position = Vector2.new(rootPos.X, rootPos.Y + 35)
+                    data.info.Visible = true
+                else
+                    data.name.Visible = false
+                    data.info.Visible = false
+                end
+            else
+                data.box.Visible = false
+                data.tracer.Visible = false
+                for _, line in ipairs(data.skeleton) do line.Visible = false end
+                data.name.Visible = false
+                data.info.Visible = false
+            end
+        else
+            data.box.Visible = false
+            data.tracer.Visible = false
+            for _, line in ipairs(data.skeleton) do line.Visible = false end
+            data.name.Visible = false
+            data.info.Visible = false
+        end
+    end
+end
+
+globalEspToggle.MouseButton1Click:Connect(function()
+    espEnabled = not espEnabled
+    globalEspToggle.Text = espEnabled and "ESP ON" or "ESP OFF"
+    globalEspToggle.BackgroundColor3 = espEnabled and Color3.fromRGB(60,200,100) or Color3.fromRGB(65,65,75)
+
+    if espEnabled then
+        for _, plr in Players:GetPlayers() do
+            if plr ~= LocalPlayer then
+                createESP(plr)
+            end
+        end
+        if not espUpdateConn then
+            espUpdateConn = RunService.RenderStepped:Connect(updateESP)
+        end
+    else
+        if espUpdateConn then
+            espUpdateConn:Disconnect()
+            espUpdateConn = nil
+        end
+        for plr in pairs(espObjects) do
+            removeESP(plr)
+        end
+    end
+end)
+
+Players.PlayerAdded:Connect(function(plr)
+    if espEnabled and plr ~= LocalPlayer then createESP(plr) end
+end)
+
+Players.PlayerRemoving:Connect(removeESP)
+
+-- Fly toggle & movement
+flyToggle.MouseButton1Click:Connect(function()
+    flying = not flying
+    flyToggle.Text = flying and "FLY ON" or "FLY OFF"
+    flyToggle.BackgroundColor3 = flying and Color3.fromRGB(60,200,100) or Color3.fromRGB(65,65,75)
+
+    local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not root then flying = false flyToggle.Text = "FLY OFF" return end
+
+    if flying then
+        bodyVel = Instance.new("BodyVelocity", root)
+        bodyVel.MaxForce = Vector3.new(1e6,1e6,1e6)
+        bodyVel.Velocity = Vector3.zero
+
+        bodyGyro = Instance.new("BodyGyro", root)
+        bodyGyro.MaxTorque = Vector3.new(1e6,1e6,1e6)
+        bodyGyro.P = 20000
+    else
+        if bodyVel then bodyVel:Destroy() end
+        if bodyGyro then bodyGyro:Destroy() end
+    end
+end)
+
+UserInputService.InputBegan:Connect(function(i,gpe)
+    if gpe then return end
+    local k = i.KeyCode
+    if k==Enum.KeyCode.W then keys.W=true
+    elseif k==Enum.KeyCode.A then keys.A=true
+    elseif k==Enum.KeyCode.S then keys.S=true
+    elseif k==Enum.KeyCode.D then keys.D=true
+    elseif k==Enum.KeyCode.Space then keys.Space=true
+    elseif k==Enum.KeyCode.LeftShift then keys.LeftShift=true end
+end)
+
+UserInputService.InputEnded:Connect(function(i)
+    local k = i.KeyCode
+    if k==Enum.KeyCode.W then keys.W=false
+    elseif k==Enum.KeyCode.A then keys.A=false
+    elseif k==Enum.KeyCode.S then keys.S=false
+    elseif k==Enum.KeyCode.D then keys.D=false
+    elseif k==Enum.KeyCode.Space then keys.Space=false
+    elseif k==Enum.KeyCode.LeftShift then keys.LeftShift=false end
+end)
+
+RunService.RenderStepped:Connect(function()
+    if not flying then return end
+    local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not root then flying = false flyToggle.Text = "FLY OFF" return end
+
+    local move = Vector3.zero
+    local cam = Camera.CFrame
+
+    if keys.W then move += cam.LookVector end
+    if keys.S then move -= cam.LookVector end
+    if keys.A then move -= cam.RightVector end
+    if keys.D then move += cam.RightVector end
+    if keys.Space then move += Vector3.yAxis end
+    if keys.LeftShift then move -= Vector3.yAxis end
+
+    if bodyVel then bodyVel.Velocity = move.Magnitude > 0 and move.Unit * flySpeed or Vector3.zero end
+    if bodyGyro then bodyGyro.CFrame = cam end
+end)
+
+-- DRAGGING ──────────────────────────────────────────────────────
+title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        draggingFrame = true
+        dragStart = input.Position
+        startPos = main.Position
+        UserInputService:Capture()
+    end
+end)
+
+flySliderKnob.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        draggingFlySlider = true
+        UserInputService:Capture()
+    end
+end)
+
+walkSliderKnob.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        draggingWalkSlider = true
+        UserInputService:Capture()
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if draggingFrame and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local delta = input.Position - dragStart
+        main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    elseif draggingFlySlider and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local absX = flySliderBg.AbsolutePosition.X
+        local w = flySliderBg.AbsoluteSize.X - 24
+        local rel = math.clamp((input.Position.X - absX) / w, 0, 1)
+        flySpeed = math.floor(minSpeed + rel * (maxSpeed - minSpeed))
+        updateFlySlider()
+    elseif draggingWalkSlider and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local absX = walkSliderBg.AbsolutePosition.X
+        local w = walkSliderBg.AbsoluteSize.X - 26
+        local rel = math.clamp((input.Position.X - absX) / w, 0, 1)
+        customWalkSpeed = math.floor(minWalkSpeed + rel * (maxWalkSpeed - minWalkSpeed))
+        updateWalkSlider()
+        if speedHackEnabled then applyWalkSpeed() end
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        draggingFrame = false
+        draggingFlySlider = false
+        draggingWalkSlider = false
+        UserInputService:Release()
+    end
+end)
+
+print("Admin Panel v8.4 - Noclip fixed | All features included")
